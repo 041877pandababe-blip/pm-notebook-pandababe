@@ -117,8 +117,33 @@ def escape_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ").strip()
 
 
-def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[str]]:
+def first_heading(text: str) -> str:
+    """取正文里第一个 # 一级标题，作为自由格式文档的标题。"""
+    for line in text.splitlines():
+        m = re.match(r"^#\s+(.+?)\s*$", line)
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def first_quote(text: str) -> str:
+    """取正文里第一行 > 引用，作为自由格式文档的一句话说明。"""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith(">"):
+            return s.lstrip(">").strip()
+    return ""
+
+
+def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[dict], list[str]]:
+    """扫描三个卡片目录。
+
+    - 带 YAML frontmatter 的 md 视为卡片，进入对应模块的表格；
+    - 不带 frontmatter 的 md 视为自由格式文档（方法论 / SOP 等），
+      不做字段体检，统一收进「方法论 / SOP」一节。
+    """
     by_module: dict[str, list[dict]] = {}
+    docs: list[dict] = []
     warnings: list[str] = []
 
     for folder, _ in MODULES:
@@ -131,18 +156,24 @@ def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[str]]:
                 rel = md.relative_to(ROOT).as_posix()
                 meta, ok = parse_frontmatter(md)
                 if not ok:
-                    warnings.append(f"[缺头部信息] {rel}: 文件顶部缺少 --- YAML frontmatter ---")
-                    meta = {"title": md.stem, "date": "", "tags": [], "summary": ""}
-                else:
-                    for field in ("title", "date", "summary"):
-                        val = meta.get(field, "")
-                        if not val or val in PLACEHOLDERS:
-                            warnings.append(f"[待补充字段] {rel}: `{field}` 为空或仍是默认占位符")
-                    for tag in meta.get("tags", []):
-                        if known_tags and tag not in known_tags:
-                            warnings.append(
-                                f"[未收录标签] {rel}: 标签 `{tag}` 不在 README.md 词表中"
-                            )
+                    text = md.read_text(encoding="utf-8")
+                    docs.append(
+                        {
+                            "rel": rel,
+                            "title": first_heading(text) or md.stem,
+                            "desc": first_quote(text),
+                        }
+                    )
+                    continue
+                for field in ("title", "date", "summary"):
+                    val = meta.get(field, "")
+                    if not val or val in PLACEHOLDERS:
+                        warnings.append(f"[待补充字段] {rel}: `{field}` 为空或仍是默认占位符")
+                for tag in meta.get("tags", []):
+                    if known_tags and tag not in known_tags:
+                        warnings.append(
+                            f"[未收录标签] {rel}: 标签 `{tag}` 不在 README.md 词表中"
+                        )
 
                 cards.append(
                     {
@@ -156,22 +187,24 @@ def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[str]]:
         cards.sort(key=lambda c: (c["date"], c["rel"]), reverse=True)
         by_module[folder] = cards
 
-    return by_module, warnings
+    return by_module, docs, warnings
 
 
 def render_index(
     by_module: dict[str, list[dict]],
+    docs: list[dict],
     vocab_groups: list[tuple[str, list[str]]],
     known_tags: set[str],
 ) -> str:
     total = sum(len(v) for v in by_module.values())
     counts = " · ".join(f"{label} {len(by_module[folder])}" for folder, label in MODULES)
+    extra = f"，另含方法论 / SOP **{len(docs)}** 篇" if docs else ""
 
     lines = [
         "# 目录索引（INDEX）",
         "",
         "> 此文件由 `python3 scripts/build_index.py` 自动生成，请勿手动修改。",
-        f"> 当前共收录 **{total}** 张卡片（{counts}）。",
+        f"> 当前共收录 **{total}** 张卡片（{counts}）{extra}。",
         "",
     ]
 
@@ -191,6 +224,18 @@ def render_index(
             tags_s = " ".join(f"`{escape_cell(t)}`" for t in c["tags"]) or "-"
             summary_s = escape_cell(c["summary"]) or "-"
             lines.append(f"| {date_s} | {title_link} | {tags_s} | {summary_s} |")
+        lines.append("")
+
+    # 方法论 / SOP：自由格式文档，不套卡片模板，不用表格
+    lines.append("## 方法论 / SOP")
+    lines.append("")
+    if not docs:
+        lines.append("_暂无文档。_")
+        lines.append("")
+    else:
+        for d in docs:
+            desc = f" — {escape_cell(d['desc'])}" if d["desc"] else ""
+            lines.append(f"- [{escape_cell(d['title'])}](./{d['rel']}){desc}")
         lines.append("")
 
     # 按标签视图（跨模块）
@@ -237,12 +282,13 @@ def render_index(
 
 def main() -> int:
     vocab_groups, known_tags = load_tag_vocab()
-    by_module, warnings = scan_cards(known_tags)
-    content = render_index(by_module, vocab_groups, known_tags)
+    by_module, docs, warnings = scan_cards(known_tags)
+    content = render_index(by_module, docs, vocab_groups, known_tags)
     INDEX_PATH.write_text(content, encoding="utf-8")
 
     total = sum(len(v) for v in by_module.values())
-    print(f"✅ 已生成 INDEX.md（共收录 {total} 张卡片）")
+    doc_note = f"，方法论 / SOP {len(docs)} 篇" if docs else ""
+    print(f"✅ 已生成 INDEX.md（共收录 {total} 张卡片{doc_note}）")
     if warnings:
         print("\n体检提示（不影响目录生成，建议抽空修正）：")
         for w in warnings:
