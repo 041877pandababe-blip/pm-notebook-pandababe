@@ -4,6 +4,7 @@
 用法:
     python3 scripts/new.py case luckin-coffee
     python3 scripts/new.py ai rag
+    python3 scripts/new.py interview didi-pm-01
     python3 scripts/new.py project my-ai-tool
 """
 
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGETS = {
     "case": (ROOT / "templates" / "case-card.md", ROOT / "business-cases"),
     "ai": (ROOT / "templates" / "ai-card.md", ROOT / "ai-knowledge"),
+    "interview": (ROOT / "templates" / "interview-card.md", ROOT / "interviews"),
 }
 
 PROJECT_TEMPLATE = """---
@@ -35,10 +37,11 @@ summary: 一句话说明这个项目解决什么问题
 
 
 def main() -> int:
-    if len(sys.argv) != 3 or sys.argv[1] not in ("case", "ai", "project"):
-        print("用法: python3 scripts/new.py <case|ai|project> <文件名>")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("case", "ai", "project", "interview"):
+        print("用法: python3 scripts/new.py <case|ai|project|interview> <文件名>")
         print("示例: python3 scripts/new.py case luckin-coffee")
         print("      python3 scripts/new.py ai rag")
+        print("      python3 scripts/new.py interview didi-pm-01")
         return 1
 
     kind, raw_name = sys.argv[1], sys.argv[2].strip()

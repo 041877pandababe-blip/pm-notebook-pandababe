@@ -23,13 +23,16 @@ python3 scripts/new.py case luckin-coffee
 # 新建 AI 知识/文章卡片
 python3 scripts/new.py ai rag
 
+# 新建面经记录（company 填厂牌，tags 填岗位和题型）
+python3 scripts/new.py interview didi-pm-01
+
 # 以后开始做 AI 项目时，新建过程日志
 python3 scripts/new.py project my-ai-tool
 ```
 
 然后用你顺手的编辑器（VS Code / Typora / Obsidian 等）打开刚生成的文件，填写内容即可。
 
-> **标签提示**：标签写在卡片顶部的 `tags: [增长, 定价]` 里。如果要用新标签，先把它加进 `README.md` 的标签词表。
+> **标签提示**：标签写在卡片顶部的 `tags: [增长, 定价]` 里。如果要用新标签，先把它加进 `README.md` 的标签词表。面经的厂牌写在 `company:`，也要先加进词表。
 
 ### 2. 自动更新目录
 
@@ -113,3 +116,4 @@ git log --oneline   # 看历史提交记录
 | `rejected ... fetch first` | 网上仓库有你在网页上直接改过的内容。先运行 `git pull --rebase`，再 `git push`。 |
 | `INDEX.md` 里没出现新卡片 | 忘了运行 `python3 scripts/build_index.py`，运行后再 `git add .` 提交即可。 |
 | 想改仓库里某张卡的文件名 | 直接重命名文件，再运行 `python3 scripts/build_index.py` 重新生成目录。 |
+| 提示 `[未收录厂牌]` | 面经的 `company` 写了词表里没有的公司：先加进 `README.md` 词表的「面经 · 厂牌」分组，再重新运行 `build_index.py`。 |

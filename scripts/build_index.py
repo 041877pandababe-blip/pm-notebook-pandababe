@@ -18,12 +18,16 @@ MODULES = [
     ("business-cases", "商业案例"),
     ("ai-knowledge", "AI 知识积累"),
     ("projects", "AI 项目过程日志"),
+    ("interviews", "面经"),
 ]
+
+COMPANY_GROUP_PREFIX = "面经 · 厂牌"
 
 PLACEHOLDERS = {
     "品牌名",
     "概念或文章标题",
     "项目名称",
+    "面经标题",
     "YYYY-MM-DD",
     "一句话结论（我的判断，不是文章观点）",
     "一句话结论（我自己的提炼，不是百科定义）",
@@ -31,12 +35,14 @@ PLACEHOLDERS = {
 }
 
 
-def load_tag_vocab() -> tuple[list[tuple[str, list[str]]], set[str]]:
-    """从 README.md 的 TAG_VOCAB 区块解析标签分组与词表。"""
+def load_tag_vocab() -> tuple[list[tuple[str, list[str]]], set[str], list[str], set[str]]:
+    """从 README.md 的 TAG_VOCAB 区块解析标签分组、标签词表与面经厂牌词表。"""
     groups: list[tuple[str, list[str]]] = []
     known: set[str] = set()
+    company_order: list[str] = []
+    known_companies: set[str] = set()
     if not README_PATH.exists():
-        return groups, known
+        return groups, known, company_order, known_companies
 
     text = README_PATH.read_text(encoding="utf-8")
     m = re.search(
@@ -45,7 +51,7 @@ def load_tag_vocab() -> tuple[list[tuple[str, list[str]]], set[str]]:
         re.DOTALL,
     )
     if not m:
-        return groups, known
+        return groups, known, company_order, known_companies
 
     for line in m.group(1).splitlines():
         line = line.strip()
@@ -59,7 +65,12 @@ def load_tag_vocab() -> tuple[list[tuple[str, list[str]]], set[str]]:
         if tags:
             groups.append((group_name, tags))
             known.update(tags)
-    return groups, known
+            if group_name.startswith(COMPANY_GROUP_PREFIX):
+                for t in tags:
+                    if t not in known_companies:
+                        company_order.append(t)
+                        known_companies.add(t)
+    return groups, known, company_order, known_companies
 
 
 def strip_quotes(val: str) -> str:
@@ -85,7 +96,7 @@ def parse_frontmatter(path: Path) -> tuple[dict, bool]:
     if not m:
         return {}, False
 
-    data: dict = {"title": "", "date": "", "tags": [], "summary": ""}
+    data: dict = {"title": "", "date": "", "company": "", "tags": [], "summary": ""}
     lines = m.group(1).splitlines()
     i = 0
     while i < len(lines):
@@ -107,7 +118,7 @@ def parse_frontmatter(path: Path) -> tuple[dict, bool]:
                     if item:
                         tags.append(strip_quotes(item))
                 data["tags"] = tags
-        elif key in ("title", "date", "summary"):
+        elif key in ("title", "date", "company", "summary"):
             data[key] = strip_quotes(val)
         i += 1
     return data, True
@@ -135,8 +146,10 @@ def first_quote(text: str) -> str:
     return ""
 
 
-def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[dict], list[str]]:
-    """扫描三个卡片目录。
+def scan_cards(
+    known_tags: set[str], known_companies: set[str]
+) -> tuple[dict[str, list[dict]], list[dict], list[str]]:
+    """扫描卡片目录。
 
     - 带 YAML frontmatter 的 md 视为卡片，进入对应模块的表格；
     - 不带 frontmatter 的 md 视为自由格式文档（方法论 / SOP 等），
@@ -149,6 +162,11 @@ def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[dict],
     for folder, _ in MODULES:
         dir_path = ROOT / folder
         cards: list[dict] = []
+        required_fields = (
+            ("title", "date", "company")
+            if folder == "interviews"
+            else ("title", "date", "summary")
+        )
         if dir_path.exists():
             for md in sorted(dir_path.rglob("*.md")):
                 if md.name.lower() == "readme.md":
@@ -165,10 +183,21 @@ def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[dict],
                         }
                     )
                     continue
-                for field in ("title", "date", "summary"):
+                for field in required_fields:
                     val = meta.get(field, "")
                     if not val or val in PLACEHOLDERS:
                         warnings.append(f"[待补充字段] {rel}: `{field}` 为空或仍是默认占位符")
+                if folder == "interviews":
+                    company = meta.get("company", "")
+                    if (
+                        company
+                        and company not in PLACEHOLDERS
+                        and known_companies
+                        and company not in known_companies
+                    ):
+                        warnings.append(
+                            f"[未收录厂牌] {rel}: 厂牌 `{company}` 不在 README.md 词表中"
+                        )
                 for tag in meta.get("tags", []):
                     if known_tags and tag not in known_tags:
                         warnings.append(
@@ -180,6 +209,7 @@ def scan_cards(known_tags: set[str]) -> tuple[dict[str, list[dict]], list[dict],
                         "rel": rel,
                         "title": meta.get("title") or md.stem,
                         "date": meta.get("date") or "",
+                        "company": meta.get("company") or "",
                         "tags": meta.get("tags") or [],
                         "summary": meta.get("summary") or "",
                     }
@@ -195,6 +225,7 @@ def render_index(
     docs: list[dict],
     vocab_groups: list[tuple[str, list[str]]],
     known_tags: set[str],
+    company_order: list[str],
 ) -> str:
     total = sum(len(v) for v in by_module.values())
     counts = " · ".join(f"{label} {len(by_module[folder])}" for folder, label in MODULES)
@@ -215,6 +246,31 @@ def render_index(
         if not cards:
             lines.append("_暂无卡片。_")
             lines.append("")
+            continue
+        if folder == "interviews":
+            company_map: dict[str, list[dict]] = defaultdict(list)
+            for c in cards:
+                company_map[c["company"]].append(c)
+            ordered_companies = [comp for comp in company_order if comp in company_map]
+            extra_companies = sorted(
+                comp for comp in company_map if comp and comp not in company_order
+            )
+            ordered_companies.extend(extra_companies)
+            if "" in company_map:
+                ordered_companies.append("")
+            for comp in ordered_companies:
+                display_name = comp if comp else "未填厂牌"
+                group_cards = company_map[comp]
+                lines.append(f"### {escape_cell(display_name)}（{len(group_cards)}）")
+                lines.append("")
+                lines.append("| 日期 | 标题 | 标签 |")
+                lines.append("|---|---|---|")
+                for c in group_cards:
+                    date_s = escape_cell(c["date"]) or "-"
+                    title_link = f"[{escape_cell(c['title'])}](./{c['rel']})"
+                    tags_s = " ".join(f"`{escape_cell(t)}`" for t in c["tags"]) or "-"
+                    lines.append(f"| {date_s} | {title_link} | {tags_s} |")
+                lines.append("")
             continue
         lines.append("| 日期 | 标题 | 标签 | 一句话结论 |")
         lines.append("|---|---|---|---|")
@@ -281,9 +337,9 @@ def render_index(
 
 
 def main() -> int:
-    vocab_groups, known_tags = load_tag_vocab()
-    by_module, docs, warnings = scan_cards(known_tags)
-    content = render_index(by_module, docs, vocab_groups, known_tags)
+    vocab_groups, known_tags, company_order, known_companies = load_tag_vocab()
+    by_module, docs, warnings = scan_cards(known_tags, known_companies)
+    content = render_index(by_module, docs, vocab_groups, known_tags, company_order)
     INDEX_PATH.write_text(content, encoding="utf-8")
 
     total = sum(len(v) for v in by_module.values())
